@@ -303,6 +303,15 @@ function bootFailed(err, cached){
    script (pick=1); the older script may need a second. */
 function launchLoad(req){
   var r = resumeState();
+  var sw = pendingSwitch();
+  if (r && !S.boot && sw && sw.to !== ymd(r.boot.date)) {
+    // A launch already chose another day, then the tab was evicted before it painted.
+    // Open that day. Don't pin resume to the stale screen, or planPick can never run.
+    var next = store.get('lt_boot_'+sw.to, null);
+    if (next && next.session) applyBoot(next);
+    fetchLaunch(req, sw.to, 0, next, true);
+    return;
+  }
   if (r && !S.boot) { // coming back to the app: put the screen back exactly as it was, then sync
     S.noSave = true;
     S.resume = true;
@@ -356,10 +365,25 @@ function showServer(b, req, gen) {
   // is kept until it can land.
   if (S.boot && userBusy()) {
     UI.pending = { raw: raw, gen: gen, req: req, date: date };
+    if (ymd(S.boot.date) !== date) noteSwitch(date);
     scheduleFlush();
     return;
   }
   applyBoot(b, gen);
+}
+function noteSwitch(date) {
+  store.set('lt_switch', { v:1, day: localToday(), to: ymd(date), savedAt: Date.now() });
+}
+function pendingSwitch() {
+  var s = store.get('lt_switch', null);
+  if (!s || s.v !== 1 || s.day !== localToday() || !s.to) return null;
+  if (Date.now() - s.savedAt > RESUME_MS) return null;
+  return s;
+}
+function clearSwitch(date) {
+  var s = store.get('lt_switch', null);
+  if (!s) return;
+  if (!date || s.to === ymd(date)) { try { localStorage.removeItem('lt_switch'); } catch (e) {} }
 }
 /* A past planned session in the last 7 days that has no work logged and is not marked
    done gets a one-line link, not the screen. Needs the updated script (b.days). */
@@ -444,6 +468,7 @@ function applyBoot(b, gen){
   store.set('lt_boot_'+ymd(merged.date), merged);
   (merged.exercises||[]).forEach(function(e){ S.exMap[e.name.toLowerCase()] = e; (e.aliases||[]).forEach(function(a){ S.exMap[a]=e; }); });
   render();
+  clearSwitch(merged.date);
   var picker = document.getElementById('picker');
   if (picker && !picker.classList.contains('hidden')) renderPicker();
 }
@@ -524,7 +549,7 @@ function mergeLedger(boot) {
   if (!boot || !boot.session || !S.ledger) return;
   var date = ymd(boot.date);
   var list = boot.session.exercises || (boot.session.exercises = []);
-  var drop = [];
+  var drop = [], changed = false;
   Object.keys(S.ledger.map).forEach(function (k) {
     if (k.indexOf(date + '|') !== 0) return;
     var e = S.ledger.map[k];
@@ -541,19 +566,17 @@ function mergeLedger(boot) {
       x = { set: /^w/i.test(String(e.set)) || isNaN(+e.set) ? e.set : +e.set, targetWeight: '', targetReps: '', note: '', _added: !!e.added };
       arr.push(x);
     }
+    if (e.w != null) x._w = e.w;
+    if (e.r != null) x._r = e.r;
     var echoed = e.done && x.done && x.done.clientId === e.done.clientId && String(x.done.weight) === String(e.done.weight) && String(x.done.reps) === String(e.done.reps);
-    if (echoed) { drop.push(k); return; } // server has this completion; drafts must not keep it pinned
+    if (echoed) { e.done = null; if (e.w == null && e.r == null && !e.undoneId && !e.added) drop.push(k); else changed = true; return; }
     if (e.undoneId && (!x.done || x.done.clientId !== e.undoneId) && !e.done && e.w == null && e.r == null) { drop.push(k); return; }
     if (e.undoneId && x.done && x.done.clientId === e.undoneId && !e.done) x.done = null;
     if (e.done) x.done = { clientId: e.done.clientId, weight: e.done.weight, reps: e.done.reps, pending: !!e.done.pending };
-    if (!x.done) {
-      if (e.w != null) x._w = e.w;
-      if (e.r != null) x._r = e.r;
-    }
     if (e.undoneId) x._undoneId = e.undoneId;
   });
   drop.forEach(function (k) { delete S.ledger.map[k]; });
-  if (drop.length) saveLedger();
+  if (drop.length || changed) saveLedger();
 }
 function mergeWeights(nb, ob) {
   if (!ob) return;
@@ -979,6 +1002,7 @@ function openPicker(){
 function closePicker(){ document.getElementById('picker').classList.add('hidden'); }
 function chooseWorkout(d){
   if (!d) return;
+  clearSwitch();
   S.manual = true;
   closePicker();
   var c = S.known[d] || store.get('lt_boot_'+d);

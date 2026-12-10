@@ -350,6 +350,45 @@ try {
     await page.waitForFunction(() => document.getElementById('sTitle').textContent.indexOf('Lift B') === 0, { timeout: 3000 });
     await ctx.close();
   });
+
+  await test('a deferred day switch survives eviction', async () => {
+    const sc = { hold: true, seed };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    await page.focus('#w_0_0');
+    await release(sc.held[0], boot({ date: '2026-12-08', today: '2026-12-08', note: 'MOVED' }));
+    await page.waitForFunction(() => {
+      const s = JSON.parse(localStorage.getItem('lt_switch') || 'null');
+      return s && s.to === '2026-12-08';
+    });
+    const during = await page.evaluate(() => document.getElementById('sTitle').textContent);
+    assert(during.indexOf('Lift C') === 0, 'painted the switch early: ' + during);
+    sc.hold = false;
+    sc.reply = (item) => boot({ date: item.date || '2026-12-10', today: '2026-12-08', note: 'RESUME' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.getElementById('sTitle').textContent.indexOf('Lift B') === 0, { timeout: 6000 });
+    await ctx.close();
+  });
+
+  await test('undo keeps the typed weight after the server echoes the log', async () => {
+    const sc = { hold: true, seed };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    await page.evaluate(() => {
+      const el = document.getElementById('w_0_0');
+      el.value = '210';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      logSet(0, '0');
+    });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('lt_queue') || '[]').length === 0);
+    const id = sc.posts[0].items[0].clientId;
+    await release(sc.held[0], boot({ done: { clientId: id, weight: 210, reps: 5 }, note: 'ECHO' }));
+    await page.waitForFunction(() => document.getElementById('sNote').textContent === 'ECHO');
+    await page.evaluate(() => { window.confirm = function () { return true; }; logSet(0, '0'); });
+    const w = await page.evaluate(() => document.getElementById('w_0_0').value);
+    assert(w === '210', 'undo showed ' + w);
+    await ctx.close();
+  });
 } finally {
   await browser.close();
   server.close();
