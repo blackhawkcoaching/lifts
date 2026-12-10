@@ -35,7 +35,7 @@ try {
   assert(await page.evaluate(() => !!navigator.serviceWorker.controller), 'worker never took control');
   await sleep(400);
   const keys = await page.evaluate(() => caches.keys());
-  assert(keys.indexOf('lifts-shell-v5') !== -1, 'cache name ' + keys);
+  assert(keys.indexOf('lifts-shell-v6') !== -1, 'cache name ' + keys);
 
   // 1. Offline: the saved shell opens.
   await page.setOfflineMode(true);

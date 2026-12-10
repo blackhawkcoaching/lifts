@@ -16,3 +16,4 @@ Tests (no network; Apps Script is mocked):
   NODE_PATH=/tmp/probe/node_modules node test/launch.mjs
   NODE_PATH=/tmp/probe/node_modules node test/sw.mjs
   NODE_PATH=/tmp/probe/node_modules node test/session-ui.mjs
+  NODE_PATH=/tmp/probe/node_modules node test/races.mjs

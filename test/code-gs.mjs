@@ -42,7 +42,7 @@ function load(codeSrc, fx) {
     SpreadsheetApp: { getActive: () => ({ getSheetByName: n => fx.tabs[n] ? sheet(n) : null, getSpreadsheetTimeZone: () => 'America/New_York' }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => k === 'ACCESS_KEY' ? 'test-only-key' : null }) },
     CacheService: { getScriptCache: () => ({ get: k => { calls.cache++; return store[k] || null; }, put: (k, v) => { store[k] = v; } }) },
-    DriveApp: { getFolderById: () => { calls.drive++; return { getFiles: () => ({ hasNext: () => false }) }; } },
+    DriveApp: { getFolderById: () => { calls.drive++; if (fx.driveErrors) { fx.driveErrors--; throw new Error('drive down'); } return { getFiles: () => ({ hasNext: () => false }) }; } },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) },
     Utilities: { formatDate: (d, tz, f) => { const x = new Date(d); return x.toISOString().slice(0, 10); } },
@@ -94,6 +94,17 @@ console.log('ok bootstrap pick/days', JSON.stringify(a.calls));
   h.call({ api: 'bootstrap', k: 'test-only-key', date: '2026-12-08' });
   assert(first === 1 && h.calls.drive === 1, 'drive scans ' + h.calls.drive);
   console.log('ok inbox scan throttled (1 Drive scan for 2 requests)');
+}
+
+// A failed Drive scan must not start the two-minute throttle.
+{
+  const fx = fixture(); fx.driveErrors = 1; const h = load(codeNew, fx);
+  h.call({ api: 'bootstrap', k: 'test-only-key', pick: '1' });
+  h.call({ api: 'bootstrap', k: 'test-only-key', pick: '1' });
+  assert(h.calls.drive === 2, 'failed scan was not retried, drive ' + h.calls.drive);
+  h.call({ api: 'bootstrap', k: 'test-only-key', pick: '1' });
+  assert(h.calls.drive === 2, 'successful scan did not throttle, drive ' + h.calls.drive);
+  console.log('ok failed inbox scan is retried');
 }
 
 // 3. optional comparison with the previous Code.gs

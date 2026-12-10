@@ -4,8 +4,10 @@
 // background fetch bypasses the HTTP cache (GitHub Pages sends max-age=600, which once
 // kept a home-screen phone on an old index.html). When the page changed, open windows
 // get a 'shell-updated' message and the page reloads once if it was only just opened.
-var CACHE = 'lifts-shell-v5';
-var SHELL = ['./', 'index.html', 'plan.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+var CACHE = 'lifts-shell-v6';
+/* plan.js?v= must match the <script src> in index.html. The page and this cache
+   move together, so a new index.html never runs against a cached older plan.js. */
+var SHELL = ['./', 'index.html', 'plan.js?v=6', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
     return Promise.all(SHELL.map(function (u) { return c.add(new Request(u, { cache: 'reload' })); }));

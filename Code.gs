@@ -197,10 +197,12 @@ function importPlanInboxThrottled_() {
   var cache = null;
   try { cache = CacheService.getScriptCache(); } catch (err) {}
   try { if (cache && cache.get('inboxChecked')) return; } catch (err) {}
-  try { if (cache) cache.put('inboxChecked', '1', 120); } catch (err) {}
-  try { importPlanInbox(); } catch (err) {}
-  delete memo_['t:Plan'];       // an import rewrites these two tabs
+  var scanned = false;
+  try { importPlanInbox(); scanned = true; } catch (err) {}
+  delete memo_['t:Plan'];       // an import may have rewritten these two tabs
   delete memo_['t:Sessions'];
+  if (!scanned) return;         // a failed Drive scan must be retried on the next load
+  try { if (cache) cache.put('inboxChecked', '1', 120); } catch (err) {}
 }
 
 function addDaysIso_(iso, n) {
