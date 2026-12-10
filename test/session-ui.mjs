@@ -66,6 +66,25 @@ const server = createServer(function (req, res) {
 await new Promise(function (resolve) { server.listen(0, '127.0.0.1', resolve); });
 const port = server.address().port;
 
+
+// Click a set checkbox the way a finger would, robustly: find the element afresh on each
+// attempt (a re-render can replace it between lookup and click) and retry a few times.
+async function tapCheck(page, selector) {
+  let last;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const el = await page.$(selector);
+      if (!el) throw new Error('not found ' + selector);
+      await el.click();
+      return;
+    } catch (e) {
+      last = e;
+      await new Promise(function (r) { setTimeout(r, 120); });
+    }
+  }
+  throw last;
+}
+
 const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 try {
   const page = await browser.newPage();
@@ -130,14 +149,14 @@ try {
   });
   await page.screenshot({ path: OUT + '/phone_superset.png' });
 
-  await page.click('.set[data-ex="DB Romanian Deadlift"][data-set="1"] .chk');
+  await tapCheck(page, '.set[data-ex="DB Romanian Deadlift"][data-set="1"] .chk');
   await page.waitForFunction(function () {
     return !!document.querySelector('.set[data-ex="DB Romanian Deadlift"][data-set="1"].done');
   });
   const mid = await page.evaluate(function () { return document.getElementById('timer').className; });
   assert(mid === '', 'rest started after only A1: ' + mid);
 
-  await page.click('.set[data-ex="DB Reverse Fly"][data-set="1"] .chk');
+  await tapCheck(page, '.set[data-ex="DB Reverse Fly"][data-set="1"] .chk');
   await page.waitForFunction(function () {
     return document.getElementById('timer').className.indexOf('show') !== -1 && document.getElementById('tLbl').textContent.indexOf('Superset A') !== -1;
   });

@@ -254,7 +254,10 @@ function load(date){
   api('getBootstrap', [date||null], function(b){
     store.set('lt_boot_'+(date||'auto'), b); store.set('lt_boot_'+ymd(b.date), b); rememberBoot(b);
     if (req !== S.req) return;
-    applyBoot(b); flush();
+    // a background refresh of the session already on screen waits until the user is idle
+    if (S.boot && !S.manualLoadFor) applyBootWhenIdle(b); else applyBoot(b);
+    S.manualLoadFor = null;
+    flush();
   }, function(err){ bootFailed(err, cached); });
 }
 function bootFailed(err, cached){
@@ -299,9 +302,8 @@ function fetchLaunch(req, target, hop, cached, retry){
     var want = LiftPlan.pickSessionDate(ymd(b.today), planDates(b.dates));
     if (!S.resume && want && want !== ymd(b.date) && hop < 2) { fetchLaunch(req, want, hop+1, cached, true); return; }
     if (S.boot && ymd(S.boot.date) === ymd(b.date) && S.raw === JSON.stringify(b)) { renderMissed(); flush(); return; }
-    var ae = document.activeElement;
-    if (S.boot && ymd(S.boot.date) === ymd(b.date) && ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName)) { flush(); return; } // do not wipe a half-typed set
-    applyBoot(b); flush();
+    if (S.boot) applyBootWhenIdle(b); else applyBoot(b);
+    flush();
   }, function(err){
     if (retry && !/bad key|no key/.test(String(err && err.message || err))) { fetchLaunch(req, target, hop, cached, false); return; }
     if (req === S.req && !S.manual) bootFailed(err, cached);
@@ -327,6 +329,46 @@ function renderMissed(){
   if (!m || !S.boot || ymd(S.boot.date) === m.date) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.classList.remove('hidden');
   el.innerHTML = 'Missed '+esc(fmtDate(m.date))+': '+esc(m.title)+' <a href="#" onclick="chooseWorkout(\''+m.date+'\');return false">Open</a>';
+}
+/* Background data (launch sync, after a queued upload) must never replace the list
+   while a tap or a focused field is in progress. It waits until the user is idle. */
+var UI = { down: false, lastInput: 0, pending: null };
+function userBusy(){ var ae = document.activeElement; return UI.down || !!(ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName)) || Date.now() - UI.lastInput < 700; }
+function applyBootWhenIdle(b){
+  if (userBusy()) { UI.pending = b; return; }
+  applyBoot(b);
+}
+(function(){
+  function up(){ UI.down = false; setTimeout(flushPending, 350); }
+  document.addEventListener('pointerdown', function(){ UI.down = true; }, true);
+  document.addEventListener('pointerup', up, true);
+  document.addEventListener('pointercancel', up, true);
+  document.addEventListener('touchstart', function(){ UI.down = true; }, { capture:true, passive:true });
+  document.addEventListener('touchend', up, { capture:true, passive:true });
+  document.addEventListener('focusout', function(){ setTimeout(flushPending, 350); }, true);
+  document.addEventListener('keydown', function(){ UI.lastInput = Date.now(); }, true);
+})();
+function flushPending(){
+  if (!UI.pending) return;
+  if (userBusy()) { setTimeout(flushPending, 400); return; }
+  var b = UI.pending; UI.pending = null;
+  if (S.manual && ymd(b.date) !== ymd(S.date)) return;
+  applyBoot(b);
+}
+/* The server confirmed queued sets: drop their "queued" markers in place. No list
+   node is replaced, so a tap on the next checkbox is not lost. */
+function clearQueuedLabels(){
+  var marks = document.querySelectorAll('#exList .tgt b');
+  Array.prototype.forEach.call(marks, function(mark){
+    if (mark.textContent !== 'queued') return;
+    var el = mark.closest('.set');
+    var g = (S.boot.session.exercises||[]).filter(function(x){ return x.exercise === el.getAttribute('data-ex'); })[0];
+    var x = g && (g.sets||[]).concat(g.warmups||[]).filter(function(y){ return String(y.set) === el.getAttribute('data-set'); })[0];
+    if (x && x.done && x.done.pending) return;
+    var prev = mark.previousSibling;
+    if (prev && prev.nodeType === 3 && / · $/.test(prev.nodeValue)) prev.nodeValue = prev.nodeValue.replace(/ · $/, '');
+    mark.parentNode.removeChild(mark);
+  });
 }
 function applyBoot(b){
   if (!b) return;
@@ -388,6 +430,7 @@ function mergeDrafts(nb, ob){
 (function(){
   var list = document.getElementById('exList'), t = 0;
   list.addEventListener('input', function(ev){
+    UI.lastInput = Date.now();
     var m = /^([wr])_(\d+)_(u?\d+)$/.exec(ev.target.id || '');
     if (!m || !S.boot) return;
     var x = rowOf(+m[2], m[3]);
@@ -602,7 +645,9 @@ function flush(){
     if (fresh) setTimeout(flush, 300);
     if (S.boot) S.boot.session.exercises.forEach(function(g){ g.sets.concat(g.warmups||[]).forEach(function(x){ if (x.done && ids.indexOf(x.done.clientId)>=0 && !left.some(function(l){return l.clientId===x.done.clientId;})) x.done.pending=false; }); });
     store.set('lt_boot_'+S.date, S.boot);
-    if (S.boot) render(); else setSync();
+    // Only the "queued" labels change here. Rebuilding the list would replace the
+    // checkbox under the user's finger if they tap the next set right away.
+    if (S.boot) { clearQueuedLabels(); setSync(); saveUi(); } else setSync();
   }, function(){ flushing = false; setSync(); });
 }
 function mergeQueueIntoSession(){
@@ -740,6 +785,7 @@ function closePicker(){ document.getElementById('picker').classList.add('hidden'
 function chooseWorkout(d){
   if (!d) return;
   S.manual = true;
+  S.manualLoadFor = d;
   closePicker();
   var c = S.known[d] || store.get('lt_boot_'+d);
   if (c) applyBoot(c);
