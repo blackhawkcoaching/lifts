@@ -15,7 +15,7 @@ const planJs = readFileSync(ROOT + 'plan.js');
 const sw = readFileSync(ROOT + 'sw.js');
 const manifest = readFileSync(ROOT + 'manifest.webmanifest');
 const KEY = 'testkeytestkey12';
-const OUT = '/opt/cursor/artifacts';
+const OUT = process.env.SHOTS || '/tmp/lifts-shots';
 const posted = [];
 mkdirSync(OUT, { recursive: true });
 

@@ -14,6 +14,10 @@
       Leave "Execute as: Me" and "Who has access: Anyone". The /exec URL stays the same.
    4. Run installTriggers once if hourly plan-inbox import stops.
 
+   This version: bootstrap reads each tab once, runs the Drive inbox scan at most every
+   two minutes, accepts pick=1 (returns today's session, else the next one, else the most
+   recent past one) and adds a per-date days summary. The page works without it.
+
    Rest after a superset round uses the last exercise in the round (see plan.js).
 */
 
@@ -27,12 +31,15 @@ function doPost(e) {
   return handle_(body, body);
 }
 
+var memo_ = {};
+
 function handle_(q, body) {
+  memo_ = {};
   try {
     if (typeof LiftPlan === 'undefined') return json_({ ok: false, error: 'Add PlanLogic.gs (plan.js) to this project' });
     if (!auth_(q.k)) return json_({ ok: false, error: 'bad key' });
     var api = String(q.api || '');
-    if (api === 'bootstrap') return json_({ ok: true, data: bootstrap_(q.date || '') });
+    if (api === 'bootstrap') return json_({ ok: true, data: bootstrap_(q.date || '', String(q.pick || '') === '1') });
     if (api === 'history') return json_({ ok: true, data: history_() });
     if (api === 'logSets') return json_({ ok: true, data: logSets_(body && body.items) });
     if (api === 'logWeight') return json_({ ok: true, data: logWeight_(body && body.item) });
@@ -86,10 +93,15 @@ function sheet_(name) {
   return sh;
 }
 
+/* Each tab is read once per request (memo_). A bootstrap used to read Settings twice
+   and the whole Log twice. */
 function table_(name) {
+  if (memo_['t:' + name]) return memo_['t:' + name];
   var values = sheet_(name).getDataRange().getValues();
-  if (!values.length) return { header: [], rows: [], map: {} };
-  return { header: values[0], rows: values.slice(1), map: LiftPlan.indexHeaders(values[0]) };
+  var t = !values.length ? { header: [], rows: [], map: {} }
+    : { header: values[0], rows: values.slice(1), map: LiftPlan.indexHeaders(values[0]) };
+  memo_['t:' + name] = t;
+  return t;
 }
 
 function ymdCell_(v) {
@@ -138,8 +150,9 @@ function readCatalog_() {
 }
 
 function readLogs_() {
+  if (memo_.logs) return memo_.logs;
   var t = table_('Log');
-  return t.rows.map(function (row) {
+  memo_.logs = t.rows.map(function (row) {
     return {
       ts: String(LiftPlan.cell(row, t.map, 'timestamp') || ''),
       date: ymdCell_(LiftPlan.cell(row, t.map, 'date')),
@@ -152,6 +165,7 @@ function readLogs_() {
       clientId: String(LiftPlan.cell(row, t.map, 'clientid') || '')
     };
   }).filter(function (r) { return r.exercise && r.reps !== '' && r.reps != null; });
+  return memo_.logs;
 }
 
 function readWeights_() {
@@ -177,8 +191,40 @@ function readSessions_() {
   return out;
 }
 
-function bootstrap_(date) {
+/* The Drive folder scan is the slowest step and the hourly trigger already runs it,
+   so a page load runs it at most once every two minutes. */
+function importPlanInboxThrottled_() {
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (err) {}
+  try { if (cache && cache.get('inboxChecked')) return; } catch (err) {}
+  try { if (cache) cache.put('inboxChecked', '1', 120); } catch (err) {}
   try { importPlanInbox(); } catch (err) {}
+  delete memo_['t:Plan'];       // an import rewrites these two tabs
+  delete memo_['t:Sessions'];
+}
+
+function addDaysIso_(iso, n) {
+  var p = String(iso).split('-');
+  var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n));
+  return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd');
+}
+
+/* One row per planned date, so the page can choose and label sessions without
+   fetching each date: title (may end in "— done") and whether work sets are logged. */
+function daysSummary_(dates, sessions, today) {
+  var logged = {};
+  readLogs_().forEach(function (r) {
+    if (r.date && !LiftPlan.isWarmupSetId(r.set)) logged[r.date] = 1;
+  });
+  var cutoff = addDaysIso_(today, -60);
+  return dates.filter(function (d) { return d >= cutoff; }).map(function (d) {
+    var s = sessions[d] || {};
+    return { date: d, session: s.session || '', title: s.title || '', logged: !!logged[d] };
+  });
+}
+
+function bootstrap_(date, pick) {
+  importPlanInboxThrottled_();
   var settings = readSettings_();
   var catalog = readCatalog_();
   var plan = table_('Plan');
@@ -194,14 +240,15 @@ function bootstrap_(date) {
   });
   dates.sort();
   var today = today_();
-  var want = date ? LiftPlan.ymd(date) : today;
+  var want = date ? LiftPlan.ymd(date) : (pick ? (LiftPlan.pickSessionDate(today, dates) || today) : today);
   var exercises = LiftPlan.rowsToSession(plan.header, rows, {
     date: want,
     catalog: catalog.byName,
     bar: Number(settings.bar_weight) || 45
   });
   attachDone_(exercises, want);
-  var sess = readSessions_()[want] || {};
+  var sessions = readSessions_();
+  var sess = sessions[want] || {};
   var sessionName = sess.session || '';
   if (!sessionName) {
     rows.forEach(function (row) {
@@ -216,6 +263,7 @@ function bootstrap_(date) {
     date: want,
     today: today,
     dates: dates,
+    days: daysSummary_(dates, sessions, today),
     settings: settings,
     exercises: catalog.list,
     weights: readWeights_(),

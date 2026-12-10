@@ -172,4 +172,36 @@ assert(code.indexOf('LiftPlan.rowsToSession') !== -1, 'Code.gs should build sess
 assert(code.indexOf("map[key]") !== -1, 'Code.gs writes by header name');
 assert(code.indexOf('PlanLogic.gs') !== -1, 'Code.gs should name the pasted plan file');
 
+// ---- launch session choice ----
+// The real Plan dates in Dec 2026: Houston rows on 12-02/12-04 (never logged), Lift B 12-08, Lift C 12-10, Lift A 12-11.
+var REAL = ['2026-11-30', '2026-12-02', '2026-12-04', '2026-12-08', '2026-12-10', '2026-12-11'];
+eq(LiftPlan.pickSessionDate('2026-12-10', REAL), '2026-12-10', 'today planned: open today, not last week\'s Houston row');
+eq(LiftPlan.pickSessionDate('2026-12-09', REAL), '2026-12-10', 'today has no plan: next upcoming, not the stale Dec 8 / Dec 4 sessions');
+eq(LiftPlan.pickSessionDate('2026-12-12', REAL), '2026-12-11', 'nothing upcoming: most recent past');
+eq(LiftPlan.pickSessionDate('2026-12-12', ['2026-12-02', '2026-12-04']), '2026-12-04', 'only past sessions: the latest one');
+eq(LiftPlan.pickSessionDate('2026-12-03', ['2026-12-04', '2026-12-02', '2026-12-08']), '2026-12-04', 'unsorted input, next one by date');
+eq(LiftPlan.pickSessionDate('2026-12-10', ['2026-12-10 08:00:00', '12/11/2026']), '2026-12-10', 'dates with times or US format normalise');
+eq(LiftPlan.pickSessionDate('2026-12-10', []), '', 'no plan at all');
+eq(LiftPlan.pickSessionDate('2026-12-10', ['', null, 'junk']), '', 'junk dates ignored');
+
+// ---- " — done" title marker ----
+[
+  ['Lift B (hypertrophy): Press / Rows — done', true, 'Lift B (hypertrophy): Press / Rows'],
+  ['Lift B - done', true, 'Lift B'],
+  ['Lift B – Done', true, 'Lift B'],
+  ['Lift B —   DONE  ', true, 'Lift B'],
+  ['Lift B —done', true, 'Lift B'],
+  ['Lift B  — done.', true, 'Lift B'],
+  ['Houston B (bodyweight): shortened, a few push-ups, done', true, 'Houston B (bodyweight): shortened, a few push-ups'],
+  ['Lift B (done)', true, 'Lift B'],
+  ['Lift C: Deadlift / Bench', false, 'Lift C: Deadlift / Bench'],
+  ['Overdone plan', false, 'Overdone plan'],
+  ['Done list: Squat / Press', false, 'Done list: Squat / Press'],
+  ['', false, ''],
+  [null, false, '']
+].forEach(function (c) {
+  eq(LiftPlan.isDoneTitle(c[0]), c[1], 'isDoneTitle ' + JSON.stringify(c[0]));
+  eq(LiftPlan.stripDoneTitle(c[0]), c[2], 'stripDoneTitle ' + JSON.stringify(c[0]));
+});
+
 console.log('plan ok');

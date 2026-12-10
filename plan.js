@@ -407,6 +407,38 @@ var LiftPlan = (function () {
     });
   }
 
+
+  /* Session titles are marked finished by appending " — done" in the Sessions tab.
+     Em dash, en dash, hyphen, comma or just a space all count, in any case, with
+     stray spaces or a trailing period ("Lift B - Done.", "..., done", "—done"). */
+  var DONE_TAIL = /[\s,;:\u2014\u2013-]*\(?\bdone\b\)?[\s.!]*$/i;
+  function isDoneTitle(title) {
+    var t = String(title == null ? '' : title);
+    return DONE_TAIL.test(t) && /\bdone\b/i.test(t);
+  }
+  function stripDoneTitle(title) {
+    var t = String(title == null ? '' : title);
+    if (!isDoneTitle(t)) return t.trim();
+    return t.replace(DONE_TAIL, '').trim();
+  }
+
+  /* Which planned date the app opens on launch. today's session first, else the next
+     upcoming one, else the most recent past one. Never a stale past session while
+     anything today or later is planned. dates: any list of Plan dates. */
+  function pickSessionDate(today, dates) {
+    var t = ymd(today);
+    var seen = {}, list = [];
+    (dates || []).forEach(function (d) {
+      d = ymd(d);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !seen[d]) { seen[d] = 1; list.push(d); }
+    });
+    list.sort();
+    var i;
+    if (seen[t]) return t;
+    for (i = 0; i < list.length; i++) if (list[i] > t) return list[i];
+    return list.length ? list[list.length - 1] : '';
+  }
+
   return {
     numericRest: numericRest,
     noteRestSeconds: noteRestSeconds,
@@ -426,7 +458,10 @@ var LiftPlan = (function () {
     visibleWarmups: visibleWarmups,
     buildAutoWarmups: buildAutoWarmups,
     rowsToSession: rowsToSession,
-    isWarmupSetId: isWarmupSetId
+    isWarmupSetId: isWarmupSetId,
+    isDoneTitle: isDoneTitle,
+    stripDoneTitle: stripDoneTitle,
+    pickSessionDate: pickSessionDate
   };
 })();
 
