@@ -305,13 +305,15 @@ function launchLoad(req){
   var r = resumeState();
   var sw = pendingSwitch();
   if (r && !S.boot && sw && sw.to !== ymd(r.boot.date)) {
-    // A launch already chose another day, then the tab was evicted before it painted.
-    // Open that day. Don't pin resume to the stale screen, or planPick can never run.
+    // A launch or a manual pick already chose another day, then the tab was evicted
+    // before it painted. A manual choice must not be sent back through planPick.
+    if (sw.manual) S.resume = true;
     var next = store.get('lt_boot_'+sw.to, null);
     if (next && next.session) applyBoot(next);
     fetchLaunch(req, sw.to, 0, next, true);
     return;
   }
+  if (sw) clearSwitch(); // unused, or already the resumed day; don't let it hijack a later open
   if (r && !S.boot) { // coming back to the app: put the screen back exactly as it was, then sync
     S.noSave = true;
     S.resume = true;
@@ -372,7 +374,7 @@ function showServer(b, req, gen) {
   applyBoot(b, gen);
 }
 function noteSwitch(date) {
-  store.set('lt_switch', { v:1, day: localToday(), to: ymd(date), savedAt: Date.now() });
+  store.set('lt_switch', { v:1, day: localToday(), to: ymd(date), manual: S.manual ? 1 : 0, savedAt: Date.now() });
 }
 function pendingSwitch() {
   var s = store.get('lt_switch', null);
@@ -566,10 +568,20 @@ function mergeLedger(boot) {
       x = { set: /^w/i.test(String(e.set)) || isNaN(+e.set) ? e.set : +e.set, targetWeight: '', targetReps: '', note: '', _added: !!e.added };
       arr.push(x);
     }
+    var echoed = e.done && x.done && x.done.clientId === e.done.clientId && String(x.done.weight) === String(e.done.weight) && String(x.done.reps) === String(e.done.reps);
+    // The server owns an echoed or later-corrected completion. Remember those values
+    // for undo, instead of the numbers typed before the log.
+    if (echoed || (!e.done && !e.undoneId && x.done && !x.done.pending)) {
+      if (x.done.weight != null && x.done.weight !== '') e.w = String(x.done.weight);
+      if (x.done.reps != null && x.done.reps !== '') e.r = String(x.done.reps);
+      if (e.w != null) x._w = e.w;
+      if (e.r != null) x._r = e.r;
+      e.done = null;
+      if (e.w == null && e.r == null && !e.undoneId && !e.added) drop.push(k); else changed = true;
+      return;
+    }
     if (e.w != null) x._w = e.w;
     if (e.r != null) x._r = e.r;
-    var echoed = e.done && x.done && x.done.clientId === e.done.clientId && String(x.done.weight) === String(e.done.weight) && String(x.done.reps) === String(e.done.reps);
-    if (echoed) { e.done = null; if (e.w == null && e.r == null && !e.undoneId && !e.added) drop.push(k); else changed = true; return; }
     if (e.undoneId && (!x.done || x.done.clientId !== e.undoneId) && !e.done && e.w == null && e.r == null) { drop.push(k); return; }
     if (e.undoneId && x.done && x.done.clientId === e.undoneId && !e.done) x.done = null;
     if (e.done) x.done = { clientId: e.done.clientId, weight: e.done.weight, reps: e.done.reps, pending: !!e.done.pending };
@@ -819,10 +831,12 @@ function logSet(gi, si){
   var w = document.getElementById('w_'+gi+'_'+si).value, r = document.getElementById('r_'+gi+'_'+si).value;
   if (x.done && String(x.done.weight)===String(w) && String(x.done.reps)===String(r)) {
     if (!confirm('Undo this set?')) return;
-    var undone = x.done.clientId;
+    var undone = x.done.clientId, uw = x.done.weight, ur = x.done.reps;
     queue({ clientId:undone, date:b.date, exercise:g.exercise, set:x.set, deleted:true });
+    x._w = uw == null ? '' : uw;
+    x._r = ur == null ? '' : ur;
     x.done = null;
-    noteLocal(gi, si, { undoneId: undone });
+    noteLocal(gi, si, { undoneId: undone, w: String(x._w), r: String(x._r) });
     if (!wu && LiftPlan.sessionBlocks(b.session.exercises, blockOpts()).some(function(bl){ return bl.kind==='superset' && bl.indexes.indexOf(gi)>=0; })) stopTimer();
     render(); return;
   }

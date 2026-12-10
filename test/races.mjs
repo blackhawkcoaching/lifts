@@ -389,6 +389,63 @@ try {
     assert(w === '210', 'undo showed ' + w);
     await ctx.close();
   });
+
+  await test('undo after a server correction shows the corrected values', async () => {
+    const sc = { hold: true, seed };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    await page.evaluate(() => {
+      const el = document.getElementById('w_0_0');
+      el.value = '210';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      logSet(0, '0');
+    });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('lt_queue') || '[]').length === 0);
+    const id = sc.posts[0].items[0].clientId;
+    await release(sc.held[0], boot({ done: { clientId: id, weight: 210, reps: 5 }, note: 'ECHO' }));
+    await page.waitForFunction(() => document.getElementById('sNote').textContent === 'ECHO');
+    await page.evaluate(() => chooseWorkout('2026-12-10'));
+    for (let i = 0; i < 40 && sc.held.length < 2; i++) await new Promise(r => setTimeout(r, 50));
+    await release(sc.held[1], boot({ done: { clientId: 'coach', weight: 180, reps: 3 }, note: 'COACH' }));
+    await page.waitForFunction(() => document.getElementById('w_0_0').value === '180');
+    await page.evaluate(() => { window.confirm = function () { return true; }; logSet(0, '0'); });
+    const w = await page.evaluate(() => document.getElementById('w_0_0').value);
+    assert(w === '180', 'undo showed the old draft ' + w);
+    await ctx.close();
+  });
+
+  await test('a manual day switch is not re-picked after eviction', async () => {
+    const only10 = { lt_key: KEY, lt_boot_auto: cached, 'lt_boot_2026-12-10': cached };
+    const sc = { hold: true, seed: only10 };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    await page.evaluate(() => { UI.down = true; chooseWorkout('2026-12-08'); });
+    for (let i = 0; i < 40 && sc.held.length < 2; i++) await new Promise(r => setTimeout(r, 50));
+    const manual = sc.held.filter(h => h.date === '2026-12-08').pop();
+    assert(manual, 'no manual request ' + sc.held.map(h => h.date).join(','));
+    await release(manual, boot({ date: '2026-12-08', today: '2026-12-10', note: 'PICKED' }));
+    await page.waitForFunction(() => {
+      const s = JSON.parse(localStorage.getItem('lt_switch') || 'null');
+      return s && s.to === '2026-12-08' && s.manual === 1;
+    });
+    sc.hold = false;
+    sc.reply = (item) => boot({ date: item.date || '2026-12-10', today: '2026-12-10', note: 'RESUME' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.getElementById('sTitle').textContent.indexOf('Lift B') === 0, { timeout: 6000 });
+    await ctx.close();
+  });
+
+  await test('an unused day switch does not hijack a later open', async () => {
+    const frozen = new Date('2026-12-10T10:00:00-05:00').getTime();
+    const sc = { hold: false, seed: Object.assign({}, seed, { lt_switch: { v: 1, day: '2026-12-10', to: '2026-12-08', savedAt: frozen } }) };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    const left = await page.evaluate(() => localStorage.getItem('lt_switch'));
+    assert(left == null, 'stale switch kept: ' + left);
+    const title = await page.evaluate(() => document.getElementById('sTitle').textContent);
+    assert(title.indexOf('Lift C') === 0, title);
+    await ctx.close();
+  });
 } finally {
   await browser.close();
   server.close();
