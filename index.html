@@ -282,6 +282,7 @@ function load(date){
   api('getBootstrap', [date], function(b){
     if (!claimGen(b, gen)) return;
     rememberServer(b, false);
+    flush();
     if (req !== S.req) return;
     showServer(b, req, gen);
   }, function(err){ bootFailed(err, cached); });
@@ -325,6 +326,7 @@ function fetchLaunch(req, target, hop, cached, retry){
   api('getBootstrap', [target||null], function(b){
     if (!claimGen(b, gen)) return;
     rememberServer(b, true);
+    flush();
     if (req !== S.req || S.manual) return;
     S.catalog = b;
     var want = planPick(ymd(b.today), planDates(b.dates));
@@ -347,10 +349,12 @@ function claimGen(b, gen) {
 function showServer(b, req, gen) {
   if (UI.pending && (UI.pending.gen || 0) <= gen) UI.pending = null;
   var raw = JSON.stringify(b), date = ymd(b.date);
-  if (S.boot && ymd(S.boot.date) === date && S.raw === raw) { renderMissed(); flush(); return; }
-  // Only a set being typed or a finger on the list defers the paint. The body-weight
-  // field does not, and the refresh is kept until it can land — never dropped.
-  if (S.boot && ymd(S.boot.date) === date && userBusy()) {
+  flush();
+  if (S.boot && ymd(S.boot.date) === date && S.raw === raw) { renderMissed(); return; }
+  // A set being typed or a finger down defers the paint, including when the launch
+  // response moves to a different day. The body-weight field does not. The refresh
+  // is kept until it can land.
+  if (S.boot && userBusy()) {
     UI.pending = { raw: raw, gen: gen, req: req, date: date };
     scheduleFlush();
     return;
@@ -409,8 +413,8 @@ function flushPending(){
   var p = UI.pending; UI.pending = null;
   var b = JSON.parse(p.raw);
   if ((S.gotGen[p.date] || 0) > p.gen) return; // newer snapshot already stored
-  if (!S.boot || ymd(S.boot.date) !== p.date) return; // kept in lt_boot_; do not cover another day
   applyBoot(b, p.gen);
+  flush();
 }
 /* The server confirmed queued sets: drop their "queued" markers in place. No list
    node is replaced, so a tap on the next checkbox is not lost. */
@@ -538,7 +542,7 @@ function mergeLedger(boot) {
       arr.push(x);
     }
     var echoed = e.done && x.done && x.done.clientId === e.done.clientId && String(x.done.weight) === String(e.done.weight) && String(x.done.reps) === String(e.done.reps);
-    if (echoed && e.w == null && e.r == null) { drop.push(k); return; }
+    if (echoed) { drop.push(k); return; } // server has this completion; drafts must not keep it pinned
     if (e.undoneId && (!x.done || x.done.clientId !== e.undoneId) && !e.done && e.w == null && e.r == null) { drop.push(k); return; }
     if (e.undoneId && x.done && x.done.clientId === e.undoneId && !e.done) x.done = null;
     if (e.done) x.done = { clientId: e.done.clientId, weight: e.done.weight, reps: e.done.reps, pending: !!e.done.pending };
@@ -579,8 +583,9 @@ function rememberServer(b, catalog) {
   }
   return merged;
 }
-/* Carry what is only on this phone onto fresh server data. Local done, undo and
-   drafts win. Occurrence index keeps two sets of the same exercise apart. */
+/* Typed drafts, added rows and undos ride along. A done mark from an older snapshot
+   does not: only the ledger (a set this phone logged or edited) and the upload queue
+   can keep a completion the server snapshot lacks. */
 function mergeDrafts(nb, ob){
   if (!nb.session || !ob.session) return;
   var list = nb.session.exercises || (nb.session.exercises = []);
@@ -592,9 +597,8 @@ function mergeDrafts(nb, ob){
       ng[key] = ng[key] || [];
       (og[key] || []).forEach(function (ox) {
         var nx = ng[key].filter(function (y) { return String(y.set) === String(ox.set); })[0];
-        if (!nx) { if (ox._added || ox.done || ox._undoneId || ox._w != null || ox._r != null) ng[key].push(JSON.parse(JSON.stringify(ox))); return; }
+        if (!nx) { if (ox._added || ox._undoneId || ox._w != null || ox._r != null) ng[key].push(JSON.parse(JSON.stringify(ox))); return; }
         if (ox._undoneId && nx.done && nx.done.clientId === ox._undoneId && !ox.done) nx.done = null;
-        else if (ox.done) nx.done = JSON.parse(JSON.stringify(ox.done));
         if (!nx.done) {
           if (ox._w != null) nx._w = ox._w;
           if (ox._r != null) nx._r = ox._r;

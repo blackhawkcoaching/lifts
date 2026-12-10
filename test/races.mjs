@@ -290,6 +290,66 @@ try {
     assert(rows[0] === '0:false' && rows[1] === '1:true', rows.join(' '));
     await ctx.close();
   });
+
+  await test('newer server completion replaces a done mark the phone did not log', async () => {
+    const stale = boot({ done: { clientId: 'from-server', weight: 100, reps: 5 } });
+    const sc = { hold: true, seed: { lt_key: KEY, lt_boot_auto: stale, 'lt_boot_2026-12-10': stale } };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    await release(sc.held[0], boot({ done: { clientId: 'from-server', weight: 180, reps: 3 }, note: 'UPDATED' }));
+    await page.waitForFunction(() => document.getElementById('sNote').textContent === 'UPDATED');
+    const w = await page.evaluate(() => document.getElementById('w_0_0').value);
+    assert(w === '180', 'stale completion stuck at ' + w);
+    await ctx.close();
+  });
+
+  await test('echoed log does not pin itself over a later server edit', async () => {
+    const sc = { hold: true, seed };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    await page.evaluate(() => {
+      const el = document.getElementById('w_0_0');
+      el.value = '210';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      logSet(0, '0');
+    });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('lt_queue') || '[]').length === 0);
+    const id = sc.posts[0].items[0].clientId;
+    await release(sc.held[0], boot({ done: { clientId: id, weight: 210, reps: 5 }, note: 'ECHO' }));
+    await page.waitForFunction(() => document.getElementById('sNote').textContent === 'ECHO');
+    await page.evaluate(() => chooseWorkout('2026-12-10'));
+    for (let i = 0; i < 40 && sc.held.length < 2; i++) await new Promise(r => setTimeout(r, 50));
+    assert(sc.held.length === 2, 'held ' + sc.held.length);
+    await release(sc.held[1], boot({ done: { clientId: 'coach', weight: 180, reps: 3 }, note: 'COACH' }));
+    await page.waitForFunction(() => document.getElementById('sNote').textContent === 'COACH');
+    const w = await page.evaluate(() => document.getElementById('w_0_0').value);
+    assert(w === '180', 'local completion pinned ' + w);
+    await ctx.close();
+  });
+
+  await test('launch uploads a queued set', async () => {
+    const q = [{ clientId: 'q1', date: '2026-12-10', session: 'Lift C', exercise: 'Squat', set: 1, weight: 155, reps: 5, ts: 1 }];
+    const sc = { hold: false, seed: Object.assign({}, seed, { lt_queue: q }) };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    for (let i = 0; i < 40 && !sc.posts.some(p => p.api === 'logSets'); i++) await new Promise(r => setTimeout(r, 50));
+    assert(sc.posts.some(p => p.api === 'logSets' && p.items && p.items[0].clientId === 'q1'), JSON.stringify(sc.posts));
+    await ctx.close();
+  });
+
+  await test('a different launch day waits until the set field is idle', async () => {
+    const sc = { hold: true, seed };
+    const { ctx, page } = await open(browser, port, sc);
+    await paint(page);
+    await page.focus('#w_0_0');
+    await release(sc.held[0], boot({ date: '2026-12-08', today: '2026-12-08', note: 'MOVED' }));
+    await new Promise(r => setTimeout(r, 200));
+    const during = await page.evaluate(() => document.getElementById('sTitle').textContent);
+    assert(during.indexOf('Lift C') === 0, 'switched while editing: ' + during);
+    await page.evaluate(() => document.getElementById('w_0_0').blur());
+    await page.waitForFunction(() => document.getElementById('sTitle').textContent.indexOf('Lift B') === 0, { timeout: 3000 });
+    await ctx.close();
+  });
 } finally {
   await browser.close();
   server.close();
